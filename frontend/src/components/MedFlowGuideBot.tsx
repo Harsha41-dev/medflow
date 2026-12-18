@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { doctorApi } from "../api/doctorApi";
 import { useAuth } from "../context/AuthContext";
 import type { AuthState, Role } from "../types";
 
@@ -75,12 +76,18 @@ const emergencyKeywords = [
   "suicidal"
 ];
 
-const quickPrompts = [
-  "What can I do here?",
-  "Which doctor for fever and cough?",
-  "Which doctor for chest discomfort?",
-  "How do I book an appointment?"
-];
+function quickPromptsForRole(role: Role | undefined): string[] {
+  if (role === "PATIENT") {
+    return ["Book an appointment", "View my care timeline", "Which doctor for fever and cough?"];
+  }
+  if (role === "DOCTOR") {
+    return ["Show my appointments", "Find a patient record", "How do I document a visit?"];
+  }
+  if (role === "ADMIN") {
+    return ["How do I add a doctor?", "Where are audit logs?"];
+  }
+  return ["What can I do here?", "Which doctor for fever and cough?", "How do I book an appointment?"];
+}
 
 const GUIDE_STORAGE_PREFIX = "medflowGuideMessages:";
 const GUIDE_INTRO_STORAGE_PREFIX = "medflowGuideIntroDismissed:";
@@ -286,8 +293,62 @@ function findSpecialty(question: string): SpecialtyMatch {
   return matchedSpecialty || specialtyMatches[specialtyMatches.length - 1];
 }
 
+function shouldFindDoctors(question: string): boolean {
+  const normalized = question.toLowerCase();
+  const directRequest = ["doctor", "specialist", "find a doctor", "show doctors", "see a doctor"].some((term) => normalized.includes(term));
+  return directRequest || hasSymptomKeyword(normalized);
+}
+
+function hasSymptomKeyword(question: string): boolean {
+  const normalized = question.toLowerCase();
+  return specialtyMatches.some((match) => match.keywords.some((keyword) => normalized.includes(keyword)));
+}
+
+async function addDoctorResults(reply: GuideMessage, question: string): Promise<GuideMessage> {
+  const match = findSpecialty(question);
+  const hasSymptomMatch = hasSymptomKeyword(question);
+
+  try {
+    const page = await doctorApi.listDoctors({
+      specialization: hasSymptomMatch ? match.specialty : undefined,
+      page: 0,
+      size: 3
+    });
+    const doctors = page.content.filter((doctor) => doctor.active);
+
+    if (doctors.length === 0) {
+      return {
+        ...reply,
+        text: hasSymptomMatch
+          ? `${reply.text} I couldn't find an active ${match.specialty} doctor right now. You can browse all doctors or try General Medicine.`
+          : "I couldn't find active doctors right now. Please try again shortly or contact the clinic.",
+        actions: [
+          { label: "Browse all doctors", path: "/patient/doctors" },
+          ...(hasSymptomMatch ? [{ label: "Try General Medicine", path: "/patient/book-appointment?specialization=General%20Medicine" }] : [])
+        ]
+      };
+    }
+
+    const doctorSummary = doctors.map((doctor) => `Dr. ${doctor.firstName} ${doctor.lastName} (${doctor.specialization})`).join(", ");
+    return {
+      ...reply,
+      text: `${reply.text} Active doctors${hasSymptomMatch ? ` in ${match.specialty}` : ""}: ${doctorSummary}.`,
+      actions: [
+        ...doctors.map((doctor) => ({ label: `Book Dr. ${doctor.firstName}`, path: `/patient/book-appointment?doctorId=${doctor.id}` })),
+        { label: "Browse all doctors", path: "/patient/doctors" }
+      ]
+    };
+  } catch {
+    return {
+      ...reply,
+      text: `${reply.text} I couldn't load the doctor list just now. You can still open the doctor directory.`,
+      actions: [{ label: "Browse doctors", path: "/patient/doctors" }]
+    };
+  }
+}
+
 function buildBotReply(question: string, role: Role | undefined, isAuthenticated: boolean): GuideMessage {
-  const normalizedQuestion = question.toLowerCase();
+  const normalizedQuestion = question.toLowerCase().replace(/[^a-z0-9\s'-]/g, " ").replace(/\s+/g, " ").trim();
 
   if (isEmergencyQuestion(normalizedQuestion)) {
     return {
@@ -297,8 +358,66 @@ function buildBotReply(question: string, role: Role | undefined, isAuthenticated
     };
   }
 
-  if (normalizedQuestion.includes("feature") || normalizedQuestion.includes("what can") || normalizedQuestion.includes("help")) {
+  if (normalizedQuestion.includes("feature") || normalizedQuestion.includes("what can") || normalizedQuestion.includes("help") || normalizedQuestion === "menu") {
     return featureReply(role);
+  }
+
+  if (normalizedQuestion.includes("cancel") || normalizedQuestion.includes("reschedule") || normalizedQuestion.includes("change my appointment")) {
+    if (role === "PATIENT" && isAuthenticated) {
+      return {
+        id: Date.now(), owner: "bot",
+        text: "Open My appointments to review upcoming visits. You can cancel an eligible scheduled visit there; check the appointment details before confirming.",
+        actions: [{ label: "My appointments", path: "/patient/appointments" }]
+      };
+    }
+    if (role === "DOCTOR" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Your assigned visits are listed in the doctor appointments workspace.", actions: [{ label: "Appointments", path: "/doctor/appointments" }] };
+    }
+    return { id: Date.now(), owner: "bot", text: "Sign in as a patient to view and manage scheduled appointments.", actions: [{ label: "Login", path: "/login" }] };
+  }
+
+  if (normalizedQuestion.includes("timeline") || normalizedQuestion.includes("medical history") || normalizedQuestion.includes("past visit") || normalizedQuestion.includes("encounter history")) {
+    if (role === "PATIENT" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Your care timeline brings together visit history and clinical updates available to your account.", actions: [{ label: "Care timeline", path: "/patient/timeline" }, { label: "Medical history", path: "/patient/medical-history" }] };
+    }
+    if (role === "DOCTOR" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Find a patient from your records workspace to review their connected visit history.", actions: [{ label: "Patient records", path: "/doctor/patients" }] };
+    }
+    return { id: Date.now(), owner: "bot", text: "Sign in to view the care history available to your account.", actions: [{ label: "Login", path: "/login" }] };
+  }
+
+  if (normalizedQuestion.includes("prescription") || normalizedQuestion.includes("medication")) {
+    if (role === "PATIENT" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Prescriptions recorded for your visits are available in your prescriptions area. For medication questions or changes, contact your clinician or pharmacist.", actions: [{ label: "My prescriptions", path: "/patient/prescriptions" }] };
+    }
+    if (role === "DOCTOR" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Open an encounter from your appointments or patient records to document its diagnosis and prescription.", actions: [{ label: "Appointments", path: "/doctor/appointments" }, { label: "Patient records", path: "/doctor/patients" }] };
+    }
+  }
+
+  if ((normalizedQuestion.includes("doctor") && (normalizedQuestion.includes("add") || normalizedQuestion.includes("create"))) || normalizedQuestion.includes("new doctor")) {
+    if (role === "ADMIN" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Admins can create and manage doctor accounts from the doctor setup page.", actions: [{ label: "Manage doctors", path: "/admin/doctors" }] };
+    }
+  }
+
+  if (normalizedQuestion.includes("audit")) {
+    if (role === "ADMIN" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "The audit log lists important system actions and their timestamps.", actions: [{ label: "View audit logs", path: "/admin/audit-logs" }] };
+    }
+  }
+
+  if (role === "DOCTOR" && (normalizedQuestion.includes("patient record") || normalizedQuestion.includes("find a patient") || normalizedQuestion.includes("patient list"))) {
+    return { id: Date.now(), owner: "bot", text: "Use Patient records to find a patient and open the connected clinical record available to you.", actions: [{ label: "Patient records", path: "/doctor/patients" }] };
+  }
+
+  if (normalizedQuestion.includes("my appointment") || normalizedQuestion.includes("upcoming appointment") || normalizedQuestion.includes("show my appointment") || normalizedQuestion.includes("list appointment")) {
+    if (role === "PATIENT" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Your scheduled and past visits are listed here. Open a scheduled visit if you need to review or cancel it.", actions: [{ label: "My appointments", path: "/patient/appointments" }] };
+    }
+    if (role === "DOCTOR" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Your assigned visits are listed in the appointments workspace.", actions: [{ label: "Appointments", path: "/doctor/appointments" }] };
+    }
   }
 
   if (normalizedQuestion.includes("book") || normalizedQuestion.includes("appointment") || normalizedQuestion.includes("slot")) {
@@ -314,8 +433,18 @@ function buildBotReply(question: string, role: Role | undefined, isAuthenticated
     };
   }
 
-  if (normalizedQuestion.includes("symptom") || normalizedQuestion.includes("doctor") || normalizedQuestion.includes("consult")) {
+  if (normalizedQuestion.includes("symptom") || normalizedQuestion.includes("doctor for") || normalizedQuestion.includes("which doctor") || normalizedQuestion.includes("specialist") || normalizedQuestion.includes("consult") || hasSymptomKeyword(normalizedQuestion)) {
     return symptomReply(question, role, isAuthenticated);
+  }
+
+  if (normalizedQuestion.includes("doctor") || normalizedQuestion.includes("find a doctor") || normalizedQuestion.includes("browse doctors")) {
+    if (role === "PATIENT" && isAuthenticated) {
+      return { id: Date.now(), owner: "bot", text: "Browse active doctors and their specialties, then choose a doctor to see appointment options.", actions: [{ label: "Find doctors", path: "/patient/doctors" }, { label: "Book appointment", path: "/patient/book-appointment" }] };
+    }
+  }
+
+  if (role === "DOCTOR" && (normalizedQuestion.includes("appointment") || normalizedQuestion.includes("visit") || normalizedQuestion.includes("document"))) {
+    return { id: Date.now(), owner: "bot", text: "Your assigned visits are in Appointments. Open a scheduled visit to document the encounter, diagnosis, and care plan.", actions: [{ label: "Appointments", path: "/doctor/appointments" }] };
   }
 
   return {
@@ -439,8 +568,12 @@ export function MedFlowGuideBot() {
   const { auth, isAuthenticated } = useAuth();
   const storageKey = storageKeyForAuth(auth);
   const playedIntroSoundRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const messageIdRef = useRef(Date.now());
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
+  const [isTyping, setIsTyping] = useState(false);
   const [messages, setMessages] = useState<GuideMessage[]>(() => readStoredMessages(auth));
   const [introDismissed, setIntroDismissed] = useState(() => readIntroDismissed(auth));
 
@@ -486,6 +619,39 @@ export function MedFlowGuideBot() {
   }, [auth?.role]);
 
   const intro = useMemo(() => introForAuth(auth), [auth]);
+  const quickPrompts = useMemo(() => quickPromptsForRole(auth?.role), [auth?.role]);
+
+  useEffect(() => {
+    if (open) {
+      const container = messagesContainerRef.current;
+      if (container) container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    }
+  }, [messages, open]);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !window.matchMedia("(max-width: 560px)").matches) return;
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousRootOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousRootOverflow;
+    };
+  }, [open]);
 
   function playChimeAfterUserAction() {
     if (playedIntroSoundRef.current) {
@@ -514,26 +680,46 @@ export function MedFlowGuideBot() {
     setOpen(false);
   }
 
-  function askGuide(question: string) {
+  async function askGuide(question: string) {
     const trimmedQuestion = question.trim();
-    if (!trimmedQuestion) {
+    if (!trimmedQuestion || isTyping) {
       return;
     }
 
     const userMessage: GuideMessage = {
-      id: Date.now() - 1,
+      id: ++messageIdRef.current,
       owner: "user",
       text: trimmedQuestion
     };
 
-    const botMessage = buildBotReply(trimmedQuestion, auth?.role, isAuthenticated);
     setMessages((current) => {
-      const nextMessages = current.concat(userMessage, botMessage).slice(-MAX_STORED_MESSAGES);
+      const nextMessages = current.concat(userMessage).slice(-MAX_STORED_MESSAGES);
       saveStoredMessages(storageKey, nextMessages);
       return nextMessages;
     });
     setInput("");
     setOpen(true);
+    setIsTyping(true);
+
+    let botMessage = buildBotReply(trimmedQuestion, auth?.role, isAuthenticated);
+    if (isAuthenticated && auth?.role === "PATIENT" && shouldFindDoctors(trimmedQuestion) && !isEmergencyQuestion(trimmedQuestion.toLowerCase())) {
+      botMessage = await addDoctorResults(botMessage, trimmedQuestion);
+    }
+    botMessage = { ...botMessage, id: ++messageIdRef.current };
+    setMessages((current) => {
+      const nextMessages = current.concat(botMessage).slice(-MAX_STORED_MESSAGES);
+      saveStoredMessages(storageKey, nextMessages);
+      return nextMessages;
+    });
+    setIsTyping(false);
+  }
+
+  function startNewChat() {
+    const freshMessages = [welcomeMessage(auth)];
+    setMessages(freshMessages);
+    saveStoredMessages(storageKey, freshMessages);
+    setInput("");
+    setIsTyping(false);
   }
 
   return (
@@ -542,47 +728,68 @@ export function MedFlowGuideBot() {
         <section className="guide-panel">
           <div className="guide-header">
             <div>
-              <span className="eyebrow">Helper bot</span>
+              <span className="eyebrow">CARE GUIDE</span>
               <h2>{panelTitle}</h2>
+              <span className="guide-status"><i aria-hidden="true" /> Ready to help</span>
             </div>
-            <button type="button" className="guide-icon-button" onClick={() => setOpen(false)} aria-label="Close guide">
-              x
-            </button>
+            <div className="guide-header-actions">
+              <button type="button" className="guide-text-button" onClick={startNewChat}>New chat</button>
+              <button type="button" className="guide-icon-button" onClick={() => setOpen(false)} aria-label="Close guide">×</button>
+            </div>
           </div>
 
-          <div className="guide-messages">
+          <div ref={messagesContainerRef} className="guide-messages" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text">
             {messages.map((message) => (
               <article key={message.id} className={"guide-message guide-message-" + message.owner}>
-                <p>{message.text}</p>
-                {message.actions && message.actions.length > 0 ? (
-                  <div className="guide-actions">
-                    {message.actions.map((action) => (
-                      <Link key={action.path + action.label} to={action.path} onClick={() => setOpen(false)}>
-                        {action.label}
-                      </Link>
-                    ))}
-                  </div>
-                ) : null}
+                {message.owner === "bot" ? <span className="guide-message-avatar" aria-hidden="true">M</span> : null}
+                <div className="guide-message-content">
+                  {message.owner === "bot" ? <span className="guide-message-sender">MedFlow Guide</span> : null}
+                  <p>{message.text}</p>
+                  {message.actions && message.actions.length > 0 ? (
+                    <div className="guide-actions">
+                      {message.actions.map((action) => (
+                        <Link key={action.path + action.label} to={action.path} onClick={() => setOpen(false)}>
+                          {action.label}
+                        </Link>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
               </article>
             ))}
+            {isTyping ? (
+              <div className="guide-typing" role="status" aria-label="MedFlow Guide is checking">
+                <span className="guide-message-avatar" aria-hidden="true">M</span>
+                <span className="guide-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                <span className="sr-only">Checking MedFlow information</span>
+              </div>
+            ) : null}
           </div>
 
-          <div className="guide-prompts">
-            {quickPrompts.map((prompt) => (
-              <button key={prompt} type="button" onClick={() => askGuide(prompt)}>
-                {prompt}
-              </button>
-            ))}
-          </div>
+          {messages.length <= 1 ? (
+            <div className="guide-suggestion-area">
+              <span className="guide-suggestion-label">Try asking</span>
+              <div className="guide-prompts">
+                {quickPrompts.map((prompt) => (
+                  <button key={prompt} type="button" onClick={() => void askGuide(prompt)} disabled={isTyping}>
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           <form className="guide-form" onSubmit={(event) => { event.preventDefault(); askGuide(input); }}>
             <input
               value={input}
+              ref={inputRef}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Ask about features or symptoms"
+              maxLength={500}
+              disabled={isTyping}
+              placeholder="Ask about appointments, records, or symptoms…"
               aria-label="Ask MedFlow guide"
             />
-            <button type="submit">Send</button>
+            <button type="submit" disabled={!input.trim() || isTyping}>{isTyping ? "…" : "Send"}</button>
           </form>
         </section>
       ) : null}
