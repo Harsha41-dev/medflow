@@ -13,6 +13,9 @@ import com.medflow.exception.ResourceNotFoundException;
 import com.medflow.repository.AppointmentRepository;
 import com.medflow.repository.DoctorRepository;
 import com.medflow.util.DtoMapper;
+import java.util.List;
+import java.util.stream.Collectors;
+import org.springframework.data.domain.PageImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -26,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class DoctorService {
 
+    private final DirectoryCache cache;
     private final DoctorRepository doctorRepository;
     private final AppointmentRepository appointmentRepository;
     private final UserService userService;
@@ -39,17 +43,36 @@ public class DoctorService {
     }
 
     public Page<DoctorResponse> getActiveDoctors(Pageable pageable) {
-        return doctorRepository.findByActiveTrue(pageable).map(dtoMapper::toDoctorResponse);
+        return getActiveDoctors(null, pageable);
     }
 
     public Page<DoctorResponse> getActiveDoctors(String specialization, Pageable pageable) {
-        if (specialization == null || specialization.isBlank()) {
-            return getActiveDoctors(pageable);
+        String filter = specialization == null ? "" : specialization.strip();
+        String key = "active:" + pageable + ":" + filter;
+        var hit = cache.read(key, DirectoryCache.Listing.class);
+        if (hit != null && hit.ids() != null) {
+            // Recheck status and hydrate contact details only from the live directory.
+            var live = doctorRepository.findAllById(hit.ids()).stream()
+                    .filter(Doctor::isActive)
+                    .filter(d -> filter.isEmpty() || filter.equalsIgnoreCase(d.getSpecialization()))
+                    .collect(Collectors.toMap(Doctor::getId, d -> d));
+            if (live.size() == hit.ids().size() && live.keySet().containsAll(hit.ids())) {
+                var rows = hit.ids().stream().map(live::get).map(dtoMapper::toDoctorResponse).toList();
+                return new PageImpl<>(rows, pageable, hit.total());
+            }
         }
+        var page = filter.isEmpty() ? doctorRepository.findByActiveTrue(pageable)
+                : doctorRepository.findByActiveTrueAndSpecializationIgnoreCase(filter, pageable);
+        cache.write(key, new DirectoryCache.Listing(page.stream().map(Doctor::getId).toList(), page.getTotalElements()));
+        return page.map(dtoMapper::toDoctorResponse);
+    }
 
-        return doctorRepository
-                .findByActiveTrueAndSpecializationIgnoreCase(specialization.trim(), pageable)
-                .map(dtoMapper::toDoctorResponse);
+    public List<String> getSpecializations() {
+        var hit = cache.read("specializations", DirectoryCache.Specializations.class);
+        if (hit != null && hit.names() != null) return hit.names();
+        var names = doctorRepository.activeSpecializations();
+        cache.write("specializations", new DirectoryCache.Specializations(names));
+        return names;
     }
 
     public DoctorResponse getDoctor(Long id) {

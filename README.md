@@ -298,3 +298,9 @@ It is not HIPAA compliant, not clinically certified, not deployed as a productio
 ## Data Notice
 
 All medical data in this repository should be synthetic demo data only.
+
+## Optional Redis read cache
+
+Authenticated doctor listings cache ordered IDs and totals for 45 seconds, including filtered pages. Active status and details are read from PostgreSQL. The authenticated specializations endpoint uses the same expiry. No patient records are cached.
+
+Set `CACHE_REDIS_URL` to the Upstash HTTPS REST endpoint and `CACHE_REDIS_TOKEN` to a server-only token with GET and SET access to `medflow:*`. Use separate credentials for each app. If the settings are absent or Redis is unavailable, reads fall back to the database.

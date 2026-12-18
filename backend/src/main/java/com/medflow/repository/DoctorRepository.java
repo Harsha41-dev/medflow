@@ -8,6 +8,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface DoctorRepository extends JpaRepository<Doctor, Long> {
 
+    @org.springframework.data.jpa.repository.Query(
+            "select distinct d.specialization from Doctor d where d.active = true order by d.specialization")
+    java.util.List<String> activeSpecializations();
+
     Optional<Doctor> findByUserId(Long userId);
 
     Page<Doctor> findByActiveTrue(Pageable pageable);

@@ -48,6 +48,12 @@ public class DoctorController {
         return doctorService.getActiveDoctors(specialization, pageable);
     }
 
+    @GetMapping("/specializations")
+    @PreAuthorize("isAuthenticated()")
+    public java.util.List<String> specializations() {
+        return doctorService.getSpecializations();
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get doctor by ID", description = "Returns an active doctor, or a doctor's own inactive profile.")
