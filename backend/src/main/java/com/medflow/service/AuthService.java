@@ -1,5 +1,7 @@
 package com.medflow.service;
 
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.medflow.dto.AuthResponse;
 import com.medflow.dto.LoginRequest;
 import com.medflow.dto.PatientRequest;
@@ -10,11 +12,16 @@ import com.medflow.entity.User;
 import com.medflow.exception.ResourceNotFoundException;
 import com.medflow.security.CustomUserDetails;
 import com.medflow.security.JwtService;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +39,10 @@ public class AuthService {
     private final DoctorService doctorService;
     private final JwtService jwtService;
     private final AuditService auditService;
+    private final GoogleIdTokenVerifier googleIdTokenVerifier;
+
+    @Value("${app.google.client-id:}")
+    private String googleClientId;
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -58,6 +69,41 @@ public class AuthService {
         } catch (AuthenticationException ex) {
             auditService.recordFailedLoginIfUserExists(email);
             throw ex;
+        }
+    }
+
+    public AuthResponse loginWithGoogle(String credential) {
+        if (googleClientId == null || googleClientId.isBlank()) {
+            throw new IllegalStateException("Google sign-in is not configured on this service");
+        }
+
+        try {
+            GoogleIdToken idToken = googleIdTokenVerifier.verify(credential);
+            if (idToken == null) {
+                throw new BadCredentialsException("Google credential is invalid or expired");
+            }
+
+            GoogleIdToken.Payload payload = idToken.getPayload();
+            if (!Boolean.TRUE.equals(payload.getEmailVerified())) {
+                throw new BadCredentialsException("Verify your Google email address before signing in");
+            }
+
+            User user = userService.getUserEntityByEmail(payload.getEmail());
+            if (!user.isEnabled()) {
+                throw new DisabledException("User account is disabled");
+            }
+
+            CustomUserDetails userDetails = CustomUserDetails.from(user);
+            Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
+                    userDetails, null, userDetails.getAuthorities()
+            );
+            AuthResponse response = createAuthResponse(userDetails, getProfileId(userDetails));
+            auditService.record(authentication, AuditAction.USER_LOGIN_SUCCESS, "User", userDetails.getId());
+            return response;
+        } catch (GeneralSecurityException | IOException ex) {
+            throw new BadCredentialsException("Could not verify the Google credential", ex);
+        } catch (ResourceNotFoundException ex) {
+            throw new BadCredentialsException("No MedFlow account uses this Google email. Create a patient account first.", ex);
         }
     }
 

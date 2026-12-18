@@ -55,7 +55,7 @@ Admins can create doctor accounts and review audit logs. Public registration is 
 
 | Area | Technology |
 | --- | --- |
-| Backend | Java 17, Spring Boot, Spring MVC, Spring Data JPA |
+| Backend | Java 25, Spring Boot, Spring MVC, Spring Data JPA |
 | Security | Spring Security, JWT, BCrypt |
 | Database | PostgreSQL, Flyway |
 | Frontend | React, TypeScript, Vite, Axios, React Router |

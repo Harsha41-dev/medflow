@@ -7,6 +7,7 @@ interface AuthContextValue {
   auth: AuthState | null;
   isAuthenticated: boolean;
   login: (request: LoginRequest) => Promise<AuthState>;
+  loginWithGoogle: (credential: string) => Promise<AuthState>;
   register: (request: RegisterRequest) => Promise<AuthState>;
   logout: () => void;
 }
@@ -33,6 +34,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return nextAuth;
   }
 
+  async function loginWithGoogle(credential: string): Promise<AuthState> {
+    const response = await authApi.loginWithGoogle({ credential });
+    const nextAuth = toAuthState(response);
+    saveStoredAuth(nextAuth);
+    setAuth(nextAuth);
+    return nextAuth;
+  }
+
   async function register(request: RegisterRequest): Promise<AuthState> {
     const response = await authApi.register(request);
     const nextAuth = toAuthState(response);
@@ -51,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       auth,
       isAuthenticated: auth?.isAuthenticated === true,
       login,
+      loginWithGoogle,
       register,
       logout
     };

@@ -2513,6 +2513,56 @@ tbody tr:hover {
   color: var(--muted);
 }
 
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+  content: "";
+}
+
+.google-signin {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.google-signin iframe {
+  max-width: 100%;
+}
+
+.google-signin.is-disabled {
+  pointer-events: none;
+  opacity: 0.62;
+}
+
+.google-signin-unconfigured {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.google-g-mark {
+  color: #4285f4;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
 @media (min-width: 980px) {
   .app-shell-authenticated {
     display: grid;

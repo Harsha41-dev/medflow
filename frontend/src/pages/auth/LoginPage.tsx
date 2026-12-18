@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { useAuth } from "../../context/AuthContext";
@@ -11,18 +11,78 @@ const initialForm: LoginRequest = {
   password: ""
 };
 
+let googleScriptPromise: Promise<void> | null = null;
+
+function loadGoogleIdentityScript(): Promise<void> {
+  if (window.google?.accounts.id) return Promise.resolve();
+  if (googleScriptPromise) return googleScriptPromise;
+
+  googleScriptPromise = new Promise((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>("script[data-google-identity]");
+    const script = existingScript ?? document.createElement("script");
+    script.async = true;
+    script.defer = true;
+    script.src = "https://accounts.google.com/gsi/client";
+    script.dataset.googleIdentity = "true";
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Google sign-in could not be loaded."));
+    if (!existingScript) document.head.appendChild(script);
+  });
+
+  return googleScriptPromise;
+}
+
 export function LoginPage() {
   const [form, setForm] = useState<LoginRequest>(initialForm);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const { auth, isAuthenticated, login } = useAuth();
+  const googleButtonRef = useRef<HTMLDivElement>(null);
+  const { auth, isAuthenticated, login, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
   useEffect(() => {
     if (isAuthenticated && auth) {
       navigate(dashboardPathForRole(auth.role), { replace: true });
     }
   }, [auth, isAuthenticated, navigate]);
+
+  useEffect(() => {
+    if (!googleClientId || !googleButtonRef.current) return;
+    let active = true;
+
+    loadGoogleIdentityScript()
+      .then(() => {
+        if (!active || !googleButtonRef.current || !window.google) return;
+        window.google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: ({ credential }) => {
+            setError("");
+            setSubmitting(true);
+            void loginWithGoogle(credential)
+              .then((nextAuth) => navigate(dashboardPathForRole(nextAuth.role), { replace: true }))
+              .catch((apiError) => setError(getApiErrorMessage(apiError)))
+              .finally(() => setSubmitting(false));
+          }
+        });
+        googleButtonRef.current.replaceChildren();
+        window.google.accounts.id.renderButton(googleButtonRef.current, {
+          type: "standard",
+          theme: "outline",
+          size: "large",
+          text: "continue_with",
+          shape: "rectangular",
+          width: Math.min(360, googleButtonRef.current.clientWidth)
+        });
+      })
+      .catch((scriptError) => {
+        if (active) setError(scriptError instanceof Error ? scriptError.message : "Google sign-in could not be loaded.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [googleClientId, loginWithGoogle, navigate]);
 
   function updateField(field: keyof LoginRequest, value: string) {
     setForm((current) => Object.assign({}, current, { [field]: value }));
@@ -96,6 +156,16 @@ export function LoginPage() {
               {submitting ? "Logging in" : "Login"}
             </button>
           </form>
+
+          <div className="auth-divider" aria-hidden="true"><span>or continue with</span></div>
+          {googleClientId ? (
+            <div className={`google-signin${submitting ? " is-disabled" : ""}`} ref={googleButtonRef} />
+          ) : (
+            <button className="google-signin-unconfigured" type="button" disabled>
+              <span className="google-g-mark" aria-hidden="true">G</span>
+              Google sign-in setup required
+            </button>
+          )}
 
           <p className="auth-switch">
             New patient? <Link to="/register">Create a patient account</Link>

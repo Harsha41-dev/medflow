@@ -52,6 +52,10 @@ export interface LoginRequest {
   password: string;
 }
 
+export interface GoogleLoginRequest {
+  credential: string;
+}
+
 export interface Patient {
   id: number;
   firstName: string;

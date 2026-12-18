@@ -4,6 +4,7 @@ import com.medflow.dto.ApiErrorResponse;
 import com.medflow.dto.AuthResponse;
 import com.medflow.dto.LoginRequest;
 import com.medflow.dto.RegisterRequest;
+import com.medflow.dto.GoogleLoginRequest;
 import com.medflow.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -57,5 +58,11 @@ public class AuthController {
     })
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok(authService.login(request));
+    }
+
+    @PostMapping("/google")
+    @Operation(summary = "Login with Google", description = "Verifies a Google ID token and returns a MedFlow JWT for an existing account.")
+    public ResponseEntity<AuthResponse> googleLogin(@Valid @RequestBody GoogleLoginRequest request) {
+        return ResponseEntity.ok(authService.loginWithGoogle(request.credential()));
     }
 }
