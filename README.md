@@ -9,11 +9,7 @@ The project is meant to show practical software engineering around authenticatio
 
 ## Demo Accounts
 
-All demo accounts use this password:
-
-```text
-Password123!
-```
+Demo accounts and clinic records are created only when `DEMO_DATA_SEED_ENABLED=true`. Set `DEMO_SEED_PASSWORD` to a unique random password of at least 16 characters before enabling the seeder. The same configured password is assigned to each synthetic demo account; it is never logged or committed.
 
 | Role | Email |
 | --- | --- |
@@ -193,7 +189,7 @@ http://localhost:8080/swagger-ui/index.html
 
 ## Demo Data
 
-The backend can seed synthetic demo users and clinic data when `DEMO_DATA_SEED_ENABLED=true`. Demo emails and the shared password are listed at the top of this README.
+The backend can seed synthetic demo users and clinic data when `DEMO_DATA_SEED_ENABLED=true` and `DEMO_SEED_PASSWORD` is set to a unique random password of at least 16 characters. Demo emails are listed above. The seeder runs once and skips when its marker patient already exists.
 
 The seed data exists only to make the local UI feel populated during demos.
 

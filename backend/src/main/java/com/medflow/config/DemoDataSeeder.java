@@ -27,6 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,8 +38,10 @@ import org.springframework.transaction.annotation.Transactional;
 @ConditionalOnProperty(name = "app.demo.seed-enabled", havingValue = "true")
 public class DemoDataSeeder implements ApplicationRunner {
 
-    private static final String DEMO_PASSWORD = "Password123!";
     private static final String ENRICHED_DEMO_MARKER_EMAIL = "patient.tara@medflow.demo";
+
+    @Value("${app.demo.seed-password:}")
+    private String demoPassword;
 
     private final UserRepository userRepository;
     private final PatientRepository patientRepository;
@@ -53,6 +56,12 @@ public class DemoDataSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        if (demoPassword == null || demoPassword.length() < 16) {
+            throw new IllegalStateException(
+                    "Demo seeding requires DEMO_SEED_PASSWORD to contain at least 16 characters."
+            );
+        }
+
         if (userRepository.existsByEmail(ENRICHED_DEMO_MARKER_EMAIL)) {
             log.info("Enriched demo data already exists; skipping seed.");
             return;
@@ -438,7 +447,7 @@ public class DemoDataSeeder implements ApplicationRunner {
         createAudit(doctorRohan.getUser(), AuditAction.SYMPTOM_PATTERN_PREDICTED, "SymptomPrediction", 1L);
         createAudit(patientArjun.getUser(), AuditAction.PRESCRIPTION_VIEWED, "Prescription", arjunPrescription.getId());
 
-        log.info("Enriched demo data seeded. Password for all demo users: {}", DEMO_PASSWORD);
+        log.info("Enriched synthetic demo data seeded; demo account password is configured via DEMO_SEED_PASSWORD.");
         log.info("Demo admin: admin@medflow.demo");
         log.info(
                 "Demo doctors: doctor.asha@medflow.demo, doctor.rohan@medflow.demo, doctor.sara@medflow.demo, doctor.vikram@medflow.demo, doctor.leela@medflow.demo"
@@ -451,7 +460,7 @@ public class DemoDataSeeder implements ApplicationRunner {
     private User createOrUpdateUser(String email, Role role, boolean enabled) {
         User user = userRepository.findByEmail(email).orElseGet(User::new);
         user.setEmail(email);
-        user.setPassword(passwordEncoder.encode(DEMO_PASSWORD));
+        user.setPassword(passwordEncoder.encode(demoPassword));
         user.setRole(role);
         user.setEnabled(enabled);
         return userRepository.save(user);

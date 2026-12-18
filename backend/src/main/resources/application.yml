@@ -45,6 +45,7 @@ app:
     read-timeout-ms: ${ML_SERVICE_READ_TIMEOUT_MS:5000}
   demo:
     seed-enabled: ${DEMO_DATA_SEED_ENABLED:false}
+    seed-password: ${DEMO_SEED_PASSWORD:}
 
 logging:
   level:
